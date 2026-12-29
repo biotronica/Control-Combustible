@@ -109,6 +109,7 @@ textarea{width:100%;height:140px;background:var(--bg);color:var(--tx);border:1px
 <section class="view on" id="v-add">
   <div class="card">
     <h2 id="formTitle">Nuevo tanqueo</h2>
+    <div class="banner" id="draftNote" style="display:none"><span id="draftTxt"></span><button class="bbtn" id="btnDiscard">Descartar</button></div>
     <div class="grid2">
       <div class="field"><label>Fecha</label><input type="date" id="f-fecha"></div>
       <div class="field"><label>Kilometraje (odómetro)</label><input type="text" inputmode="numeric" id="f-km" placeholder="Ej. 85230" autocomplete="off"></div>
@@ -212,7 +213,7 @@ textarea{width:100%;height:140px;background:var(--bg);color:var(--tx);border:1px
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = 'v1.5';
+const VERSION = 'v1.6';
 const KEY = 'combustible_v1';
 const $ = id => document.getElementById(id);
 $('ver').textContent = VERSION;
@@ -345,8 +346,40 @@ function resetForm(){
   $('f-lleno').checked=true;
   $('formTitle').textContent='Nuevo tanqueo'; $('btnSave').textContent='Guardar tanqueo';
   $('btnCancel').style.display='none'; $('err').textContent='';
+  restoreDraft();
   checkCalc(); kmHint();
 }
+
+// ---------- Borrador del tanqueo en curso ----------
+// Lo escrito en "Nuevo tanqueo" se guarda en el teléfono al instante y se recupera
+// aunque la app se cierre, hasta que se guarde el tanqueo o se descarte.
+const DRAFT_KEY='combustible_borrador';
+const DRAFT_FIELDS=['f-fecha','f-km','f-est','f-precio','f-gal','f-valor'];
+function readDraft(){ try{ return JSON.parse(localStorage.getItem(DRAFT_KEY)); }catch(e){ return null; } }
+function clearDraft(){ try{ localStorage.removeItem(DRAFT_KEY); }catch(e){} $('draftNote').style.display='none'; }
+function saveDraft(){
+  if(editId) return;                       // al editar un tanqueo guardado no se toca el borrador
+  const d={t:Date.now(), lleno:$('f-lleno').checked};
+  DRAFT_FIELDS.forEach(id=>d[id]=$(id).value);
+  const hasData=['f-km','f-est','f-gal','f-valor'].some(id=>String(d[id]).trim()!=='');
+  if(!hasData){ clearDraft(); return; }
+  try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); }catch(e){}
+}
+function restoreDraft(){
+  const d=readDraft(); const note=$('draftNote');
+  if(!d){ note.style.display='none'; return; }
+  DRAFT_FIELDS.forEach(id=>{ if(d[id]!=null) $(id).value=d[id]; });
+  $('f-lleno').checked=d.lleno!==false;
+  const t=new Date(d.t);
+  $('draftTxt').textContent='📝 Tanqueo sin guardar, iniciado el '+t.toLocaleDateString('es-CO')+' a las '+t.toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'})+' — completa los datos y toca Guardar.';
+  note.style.display='flex';
+}
+DRAFT_FIELDS.concat(['f-lleno']).forEach(id=>{ $(id).addEventListener('input',saveDraft); $(id).addEventListener('change',saveDraft); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden') saveDraft(); });
+window.addEventListener('pagehide',saveDraft);
+$('btnDiscard').onclick=()=>confirmBox('¿Descartar el tanqueo sin guardar? Se borran los datos que escribiste.',()=>{
+  clearDraft(); resetForm(); toast('Borrador descartado');
+},'', 'Descartar');
 
 $('btnSave').onclick=()=>{
   const err=$('err'); err.textContent='';
@@ -374,6 +407,7 @@ $('btnSave').onclick=()=>{
   save();
   enqueue({type:'upsert',rec});
   const wasEdit=!!editId;
+  if(!wasEdit) clearDraft();
   resetForm(); renderAll();
   showLast(rec.id);
   toast(wasEdit?'Tanqueo actualizado':'Tanqueo guardado');
@@ -469,7 +503,7 @@ $('list').addEventListener('click',e=>{
   const id=e.target.dataset.e, did=e.target.dataset.d;
   if(id){
     const r=data.find(x=>x.id===id); if(!r) return;
-    editId=id;
+    saveDraft(); editId=id; $('draftNote').style.display='none';
     $('f-fecha').value=r.fecha; $('f-km').value=r.km; $('f-est').value=r.est;
     fP.value=decTxt(r.precio); fG.value=decTxt(r.gal); fV.value=r.valor; $('f-lleno').checked=r.lleno;
     $('formTitle').textContent='Editar tanqueo'; $('btnSave').textContent='Guardar cambios';
